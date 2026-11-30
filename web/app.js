@@ -634,6 +634,29 @@ class Lidars {
     ctx.moveTo(cx, 0); ctx.lineTo(cx, H);
     ctx.moveTo(0, cy); ctx.lineTo(W, cy);
     ctx.stroke();
+    this.drawAngles(cx, cy, W, H, dpr);
+  }
+
+  /** 方位の目盛: 車体中心から 30° ごとの放射線。0° = 正面、左が + (mount.yaw_deg と同じ向き)。 */
+  drawAngles(cx, cy, W, H, dpr) {
+    const ctx = this.ctx, m = 14 * dpr;
+    ctx.font = `${11 * dpr}px system-ui`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let deg = -150; deg <= 180; deg += 30) {
+      const a = (deg * Math.PI) / 180, dx = -Math.sin(a), dy = -Math.cos(a); // 画面方向 (前=上, 左=画面左)
+      let t = Infinity; // 画面の端 (余白 m) までの距離
+      if (dx > 1e-9) t = Math.min(t, (W - m - cx) / dx); else if (dx < -1e-9) t = Math.min(t, (m - cx) / dx);
+      if (dy > 1e-9) t = Math.min(t, (H - m - cy) / dy); else if (dy < -1e-9) t = Math.min(t, (m - cy) / dy);
+      ctx.strokeStyle = deg % 90 === 0 ? '#2a3542' : '#1b232c';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy); ctx.lineTo(cx + dx * t, cy + dy * t);
+      ctx.stroke();
+      ctx.fillStyle = '#6b7b8c';
+      ctx.fillText(`${deg}°`, cx + dx * t, cy + dy * t);
+    }
+    ctx.textAlign = 'start';
+    ctx.textBaseline = 'alphabetic';
   }
 
   /** ライダーが地面に当たる範囲 (平坦な地面を仮定した概算): 視野の縁 (方位・仰角) の光線を地面まで延ばした点を結ぶ。
