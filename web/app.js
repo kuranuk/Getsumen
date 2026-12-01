@@ -47,7 +47,7 @@ class MoonView {
   // ---------------------------------------------------------------- 光源
   addLights() {
     // 太陽 (南極: 仰角 0〜数度)。強度 π: 垂直入射の白面が反射率どおりの明るさになる
-    this.sun = new THREE.DirectionalLight(0xfff1de, Math.PI);
+    this.sun = new THREE.DirectionalLight(0xffffff, Math.PI);
     const s = this.sun;
     s.castShadow = true;
     s.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);

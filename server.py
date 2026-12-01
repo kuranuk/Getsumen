@@ -525,7 +525,7 @@ class FlashLidar:
 #   太陽円盤 = E / 立体角(6.7e-5 sr) ~ 4.7e4
 # ============================================================================
 
-SUN_COLOR = np.array([1.0, 0.945, 0.87], np.float32)
+SUN_COLOR = np.array([1.0, 1.0, 1.0], np.float32)
 SUN_ANG_RADIUS = math.radians(0.265)
 SUN_RADIANCE = (1.0 / SUN_ANG_RADIUS ** 2) * SUN_COLOR  # E / 立体角 = pi / (pi r^2)
 AMBIENT_COLOR = np.array([0.40, 0.42, 0.46], np.float32)
