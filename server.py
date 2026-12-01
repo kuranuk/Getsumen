@@ -141,10 +141,6 @@ def _smoothstep(x):
     return x * x * (3 - 2 * x)
 
 
-GROUND_ALBEDO = 0.26    # 月面の反射率 (基準)
-NEAR_GROUND_MU = 0.2    # 壁から見た近くの地面の、出射の余弦の代表値 (反射光の見積もりに使う)
-
-
 class World:
     NONE, TERRAIN, HLS = 0, 1, 2  # raycast が返す面の種別
 
@@ -184,7 +180,7 @@ class World:
         self.heights = h.astype(np.float32)  # [iy, ix]
 
         self.hls_z0 = float(self.height(hc["x"], hc["y"]))
-        self.bounce = float(wc["sun"]["bounce"])  # 地面からの反射光の係数
+        self.ambient = float(wc["sun"]["ambient"])
         self.set_sun(wc["sun"]["azimuth_deg"], wc["sun"]["elevation_deg"])
 
     # ---------------- 生成 ----------------
@@ -256,15 +252,6 @@ class World:
         w = math.tan(math.radians(0.27))  # 太陽半径
         t = np.clip((tan_el - max_slope + w) / (2 * w), 0.0, 1.0)
         return np.rint(255 * t * t * (3 - 2 * t)).astype(np.uint8).reshape(n, n)
-
-    def bounce_radiance(self, shade: np.ndarray) -> float:
-        """影の中の面に届く、周囲の日向の地面からの反射光の強さ (輝度)。
-        月には大気がなく、空からの光が無いので、影に届く光は地面の反射光だけ。
-        = 日向の地面の輝度 (低い太陽 + Lommel-Seeliger) x 日照のある地面の割合 x bounce 係数。
-        面ごとの届き方 (地面が見える割合) は、描画側で (1 - 法線のz) / 2 を掛けて決める。"""
-        mu0 = math.sin(self.sun_elevation)
-        ground = GROUND_ALBEDO * 2 * mu0 / (mu0 + NEAR_GROUND_MU + 0.03)
-        return self.bounce * ground * float((shade > 127).mean())
 
     def sun_dir(self) -> np.ndarray:
         e, a = self.sun_elevation, self.sun_azimuth
@@ -541,6 +528,7 @@ class FlashLidar:
 SUN_COLOR = np.array([1.0, 0.945, 0.87], np.float32)
 SUN_ANG_RADIUS = math.radians(0.265)
 SUN_RADIANCE = (1.0 / SUN_ANG_RADIUS ** 2) * SUN_COLOR  # E / 立体角 = pi / (pi r^2)
+AMBIENT_COLOR = np.array([0.40, 0.42, 0.46], np.float32)
 MAX_RANGE = 300.0     # 一次光線の地形マーチング距離 [m] (その先は z=0 の平面)
 
 
@@ -608,7 +596,6 @@ class RayTracer:
         o = np.array(pose[:3]) + Rm @ cam.m_pos
         d = cam.dirs_body @ Rm.T
 
-        bounce = w.bounce_radiance(shade)           # 影の中に届く、地面からの反射光の強さ
         t, kind = w.raycast(o, d, 0.05, MAX_RANGE)  # 一次光線
         P = o + d * np.where(np.isfinite(t), t, 0.0)[:, None]
 
@@ -620,10 +607,10 @@ class RayTracer:
         for k in (World.TERRAIN, World.HLS):
             m = np.nonzero(kind == k)[0]
             if m.size:
-                rgb[m] = self._surface(k, P[m], t[m], -d[m], L, shade, bounce, pose, Rm)
+                rgb[m] = self._surface(k, P[m], t[m], -d[m], L, shade, pose, Rm)
         return rgb.reshape(cam.h, cam.w, 3).astype(np.float16)
 
-    def _surface(self, kind, P, t, V, L, shade, bounce, pose, Rm):
+    def _surface(self, kind, P, t, V, L, shade, pose, Rm):
         """面の種別 kind (TERRAIN / HLS) の交点 P での放射輝度."""
         w = self.world
         if kind == World.TERRAIN:
@@ -633,7 +620,7 @@ class RayTracer:
             n = w.surface_normals(P, np.full(len(P), World.HLS))
             albedo = np.tile(self.hls_albedo, (len(P), 1))
             vis = ~w.terrain_occluded(P + n * 0.05, L)
-        return self._shade(albedo, n, V, L, vis.astype(np.float32), bounce, lambert=(kind == World.HLS))
+        return self._shade(albedo, n, V, L, vis.astype(np.float32), lambert=(kind == World.HLS))
 
     def _terrain_normal_albedo(self, P, t):
         """地形の法線 (高さマップの勾配 + 微小起伏) と反射率."""
@@ -648,20 +635,18 @@ class RayTracer:
         ny = -hy - 0.07 * wf * fine.sample(fine.gy, x, y) - 0.035 * wc * coarse.sample(coarse.gy, x, y)
         n = np.stack([nx, ny, np.ones_like(nx)], 1)
         n /= np.linalg.norm(n, axis=1, keepdims=True)
-        albedo = GROUND_ALBEDO * np.clip(1 + 0.18 * wf * fine.sample(fine.v, x, y) + 0.15 * wc * coarse.sample(coarse.v, x, y)
+        albedo = 0.26 * np.clip(1 + 0.18 * wf * fine.sample(fine.v, x, y) + 0.15 * wc * coarse.sample(coarse.v, x, y)
                                 + 0.06 * np.sin(x * 0.11 + 1.3) * np.sin(y * 0.087 + 0.4), 0.4, 1.8)
         return n, albedo
 
-    def _shade(self, albedo, n, V, L, vis, bounce, lambert=False):
+    def _shade(self, albedo, n, V, L, vis, lambert=False):
         """Lommel-Seeliger 反射 (レゴリス): 垂直入射で Lambert と同じになるよう 2*mu0/(mu0+mu) で正規化.
-        lambert=True は人工物(塗装面)用。太陽と反対側は直接光ゼロ。
-        影の中は、地面からの反射光だけ: 地面が見える割合 (1 - 法線のz) / 2 に比例する (垂直な壁で最大、上向きの面はほぼ0)."""
+        lambert=True は人工物(塗装面)用。太陽と反対側は直接光ゼロ (反射光は ambient のみ)."""
         mu0 = np.clip(n @ L, 0.0, 1.0)
         mu = np.clip((n * V).sum(1), 0.0, 1.0)
         ls = mu0 if lambert else 2.0 * mu0 / (mu0 + mu + 0.03)
         albedo = albedo[:, None] if albedo.ndim == 1 else albedo
-        ground_view = ((1.0 - n[:, 2]) / 2.0)[:, None]  # 面から見て、地面が占める割合
-        return (albedo * (ls * vis)[:, None] * SUN_COLOR + albedo * bounce * ground_view * SUN_COLOR).astype(np.float32)
+        return (albedo * (ls * vis)[:, None] * SUN_COLOR + albedo * self.world.ambient * AMBIENT_COLOR).astype(np.float32)
 
     # ------------------------------------------------------------ 影
     def _hls_shadow(self, P, L):
@@ -776,14 +761,12 @@ class SimServer:
                 self._sun_pending = None
                 az_r, el_r, self.shade = await loop.run_in_executor(self.pool, worker_bake, az, el)
                 self.world.sun_azimuth, self.world.sun_elevation = az_r, el_r
-                await self._broadcast(json.dumps({"t": "sun", **self.sun_state()}))
+                await self._broadcast(json.dumps({"t": "sun", **self.sun_deg()}))
         finally:
             self._sun_busy = False
 
-    def sun_state(self) -> dict:
-        """ブラウザへ送る太陽の状態 (方位・仰角 [deg], 影に届く反射光の強さ)."""
-        return {"az_deg": math.degrees(self.world.sun_azimuth), "el_deg": math.degrees(self.world.sun_elevation),
-                "bounce": self.world.bounce_radiance(self.shade)}
+    def sun_deg(self) -> dict:
+        return {"az_deg": math.degrees(self.world.sun_azimuth), "el_deg": math.degrees(self.world.sun_elevation)}
 
     # ---------------- 配信用データ ----------------
     def world_json(self) -> dict:
@@ -795,7 +778,7 @@ class SimServer:
             "cameras": c["sensors"]["cameras"],
             "lidars": c["sensors"]["lidars"],
             "ui": c["ui"],
-            "sun": self.sun_state(),
+            "sun": {**self.sun_deg(), "ambient": self.world.ambient},
         }
 
     # ---------------- ループ ----------------

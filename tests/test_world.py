@@ -145,28 +145,6 @@ class RayTraceTests(unittest.TestCase):
         img = self.render("front", (x, y, z, self.world.sun_azimuth, 0.0, 0.0))  # 太陽の方位を向く
         self.assertGreater(float(img.max()), 1e3)
 
-    def test_bounce_light_depends_on_surface_orientation(self):
-        # 月には空が無いので、影の中は地面の反射光だけ。垂直な壁には届き、上向きの面にはほぼ届かない。
-        rt, w = self.rt, self.world
-        L = w.sun_dir()
-        bounce = w.bounce_radiance(self.shade)
-        self.assertGreater(bounce, 0.0)
-        away = -L[:2] / np.linalg.norm(L[:2])
-        wall = np.array([away[0], away[1], 0.0])       # 太陽と反対向きの壁 (影側)
-        up = np.array([0.0, 0.0, 1.0])
-        albedo = np.full((2, 3), 0.7, np.float32)
-        shaded = rt._shade(albedo, np.stack([wall, up]), np.stack([wall, up]), L, np.zeros(2, np.float32), bounce, lambert=True)
-        self.assertGreater(float(shaded[0, 1]), 100 * float(shaded[1, 1]))   # 壁 >> 上向きの面
-        lit = rt._shade(albedo[:1], np.array([-wall]), np.array([-wall]), L, np.ones(1, np.float32), bounce, lambert=True)
-        ratio = float(shaded[0, 1] / lit[0, 1])
-        self.assertTrue(0.002 < ratio < 0.02, ratio)   # 影側の壁は、日向の 0.2〜2%
-
-    def test_bounce_grows_with_sun_elevation(self):
-        import copy
-        high = copy.copy(self.world)
-        high.sun_elevation = math.radians(10.0)
-        self.assertGreater(high.bounce_radiance(self.shade), self.world.bounce_radiance(self.shade))  # 太陽が高いほど地面が明るい
-
     def test_shadow_of_hls(self):
         w, L = self.world, self.world.sun_dir()
         away = -L[:2] / np.linalg.norm(L[:2])  # 太陽と反対側 = 影の側

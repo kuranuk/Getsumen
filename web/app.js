@@ -42,7 +42,6 @@ class MoonView {
     this.addHls();
     this.addRover();
     this.setSun(rad(world.sun.az_deg), rad(world.sun.el_deg));
-    this.setBounce(world.sun.bounce);
   }
 
   // ---------------------------------------------------------------- 光源
@@ -63,15 +62,9 @@ class MoonView {
       new THREE.MeshBasicMaterial({ color: new THREE.Color(400, 370, 320) }));
     this.scene.add(this.sunDisc);
 
-    // 影の中の光: 月には大気がなく空が無いので、周囲の地面からの反射光だけ。
-    // 半球光で、空 (上) を黒、地面 (下) を反射光にすると、面が地面を見る割合 (1 - 法線のz) / 2 に比例する。
-    this.bounceLight = new THREE.HemisphereLight(0x000000, 0xfff1de, 0);
-    this.bounceLight.position.set(0, 0, 1); // 上 = +z
-    this.scene.add(this.bounceLight);
+    // 周囲からの反射光 (地形の相互反射/地球照) はごく弱い
+    this.scene.add(new THREE.HemisphereLight(0x9aa3b5, 0x39383a, Math.PI * this.world.sun.ambient));
   }
-
-  /** 影に届く反射光の強さ (輝度)。サーバが、太陽の高さと日照の割合から求める */
-  setBounce(radiance) { this.bounceLight.intensity = Math.PI * radiance; }
 
   setSun(azRad, elRad) {
     this.sunDir.set(Math.cos(elRad) * Math.cos(azRad), Math.cos(elRad) * Math.sin(azRad), Math.sin(elRad));
@@ -809,7 +802,6 @@ async function main() {
       updateHud(m);
     } else if (m.t === 'sun') {
       showSun(m.az_deg, m.el_deg);
-      view.setBounce(m.bounce);
       view.loadShade();
     }
   }
