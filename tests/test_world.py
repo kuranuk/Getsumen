@@ -133,7 +133,9 @@ class RayTraceTests(unittest.TestCase):
         return self.rt.render(name, pose, self.shade).astype(np.float32)
 
     def test_render_shape_and_hdr(self):
-        img = self.render("front", Rover(self.cfg["rover"], self.world).pose())
+        w = self.world  # HLS の日向側 (平坦なパッド) から横を向く。環境光は無いので、影の中は真っ黒
+        x, y = w.hls["x"] + 12.0 * math.cos(w.sun_azimuth), w.hls["y"] + 12.0 * math.sin(w.sun_azimuth)
+        img = self.render("front", (x, y, float(w.height(x, y)) + 1.3, w.sun_azimuth + math.pi / 2, 0.0, 0.0))  # 横向き: 太陽も HLS も視野の外
         c = self.cfg["sensors"]["cameras"][0]
         self.assertEqual(img.shape, (c["height"], c["width"], 3))
         self.assertTrue(np.isfinite(img).all())
