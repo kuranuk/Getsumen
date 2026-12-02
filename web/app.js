@@ -63,7 +63,6 @@ class MoonView {
     this.scene.add(this.sunDisc);
 
     // 周囲からの反射光 (地形の相互反射/地球照) はごく弱い
-    this.scene.add(new THREE.HemisphereLight(0x9aa3b5, 0x39383a, Math.PI * this.world.sun.ambient));
   }
 
   setSun(azRad, elRad) {

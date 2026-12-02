@@ -180,7 +180,6 @@ class World:
         self.heights = h.astype(np.float32)  # [iy, ix]
 
         self.hls_z0 = float(self.height(hc["x"], hc["y"]))
-        self.ambient = float(wc["sun"]["ambient"])
         self.set_sun(wc["sun"]["azimuth_deg"], wc["sun"]["elevation_deg"])
 
     # ---------------- 生成 ----------------
@@ -528,7 +527,6 @@ class FlashLidar:
 SUN_COLOR = np.array([1.0, 1.0, 1.0], np.float32)
 SUN_ANG_RADIUS = math.radians(0.265)
 SUN_RADIANCE = (1.0 / SUN_ANG_RADIUS ** 2) * SUN_COLOR  # E / 立体角 = pi / (pi r^2)
-AMBIENT_COLOR = np.array([0.40, 0.42, 0.46], np.float32)
 MAX_RANGE = 300.0     # 一次光線の地形マーチング距離 [m] (その先は z=0 の平面)
 
 
@@ -641,12 +639,12 @@ class RayTracer:
 
     def _shade(self, albedo, n, V, L, vis, lambert=False):
         """Lommel-Seeliger 反射 (レゴリス): 垂直入射で Lambert と同じになるよう 2*mu0/(mu0+mu) で正規化.
-        lambert=True は人工物(塗装面)用。太陽と反対側は直接光ゼロ (反射光は ambient のみ)."""
+        lambert=True は人工物(塗装面)用。太陽と反対側は直接光ゼロ (月には大気がなく、環境光は無い)."""
         mu0 = np.clip(n @ L, 0.0, 1.0)
         mu = np.clip((n * V).sum(1), 0.0, 1.0)
         ls = mu0 if lambert else 2.0 * mu0 / (mu0 + mu + 0.03)
         albedo = albedo[:, None] if albedo.ndim == 1 else albedo
-        return (albedo * (ls * vis)[:, None] * SUN_COLOR + albedo * self.world.ambient * AMBIENT_COLOR).astype(np.float32)
+        return (albedo * (ls * vis)[:, None] * SUN_COLOR).astype(np.float32)
 
     # ------------------------------------------------------------ 影
     def _hls_shadow(self, P, L):
@@ -778,7 +776,7 @@ class SimServer:
             "cameras": c["sensors"]["cameras"],
             "lidars": c["sensors"]["lidars"],
             "ui": c["ui"],
-            "sun": {**self.sun_deg(), "ambient": self.world.ambient},
+            "sun": self.sun_deg(),
         }
 
     # ---------------- ループ ----------------
