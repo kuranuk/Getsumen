@@ -80,6 +80,8 @@ sensors:
     blur_px: 0.6          # 光学ボケ [px]
     distance_overlay: true                          # 地面距離の目盛 (カメラ位置から平坦な地面を仮定した推定)
     overlay_distances: [2, 4, 6, 8, 10, 15, 20, 30, 50]
+    angle_overlay: true                             # 方位線 (車体正面=0°, 左が+。対象物が何度の方向にあるか)
+    overlay_angle_step_deg: 15                      # 方位線の間隔 [deg]
 
   # カメラ: 増減・名称変更は自由 (画面に自動で反映)。
   # grid は画面の配置 (ui.camera_grid_columns 列のグリッド: 前=中央 / 左右=2段目 / 後ろ=3段目)。

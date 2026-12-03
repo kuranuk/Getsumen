@@ -249,6 +249,7 @@ class Cameras {
     this.view = view;
     this.wheelRadius = world.rover.wheel_radius;
     this.distanceOverlay = true; // 画面のチェックボックスで切り替える
+    this.angleOverlay = true;
     container.style.setProperty('--cols', world.ui.camera_grid_columns);
     this.onPixels = null; // 処理後の画像 (グレアや目盛を重ねる前) を受け取る関数 (index, ImageData)。俯瞰画像が使う
     this.cams = world.cameras.map((cfg) => this.createCamera(cfg, container));
@@ -320,6 +321,7 @@ class Cameras {
     if (this.onPixels) this.onPixels(this.cams.indexOf(c), c.img);
     this.drawGlare(c);
     if (c.cfg.distance_overlay && this.distanceOverlay) this.drawDistanceRings(c);
+    if (c.cfg.angle_overlay && this.angleOverlay) this.drawBearingLines(c);
   }
 
   /** 自動露出: 空(真っ黒)を除いた輝度の対数平均を中間調に合わせ、日向の明部(上位3%)が飽和しすぎないよう頭打ちにする */
@@ -429,6 +431,49 @@ class Cameras {
         ctx.strokeText(`${d} m`, label[0] + 3, label[1] - 6);
         ctx.fillStyle = '#ffe678';
         ctx.fillText(`${d} m`, label[0] + 3, label[1] - 6);
+      }
+    }
+    ctx.restore();
+  }
+
+  /** 方位の目盛: 車体の正面を 0°、左を + として、overlay_angle_step_deg ごとの方位線 (鉛直な面) を投影する。
+   *  対象物が車体から何度の方向にあるか読むための線 (点群ビューの角度線と同じ向き)。 */
+  drawBearingLines(c) {
+    const { width: w, height: h, mount: m, fov_deg: fov, overlay_angle_step_deg: step } = c.cfg, ctx = c.ctx;
+    const p = new THREE.Vector3(), R = 60; // 遠方の点を通る線として描く
+    const project = (deg, elev) => {
+      const a = rad(deg), e = rad(elev);
+      p.set((m.x || 0) + R * Math.cos(e) * Math.cos(a), (m.y || 0) + R * Math.cos(e) * Math.sin(a), (m.z || 0) + R * Math.sin(e))
+        .applyMatrix4(this.view.rover.matrixWorld).applyMatrix4(c.cam.matrixWorldInverse);
+      return this.toPixel(c, p);
+    };
+    const yaw = m.yaw_deg || 0, half = fov / 2 + 10;
+    ctx.save();
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (let deg = -180; deg < 180; deg += step) {
+      const rel = ((deg - yaw + 540) % 360) - 180; // カメラの向きからの角度
+      if (Math.abs(rel) > half) continue;
+      ctx.strokeStyle = deg === 0 ? 'rgba(130,210,255,0.85)' : 'rgba(130,210,255,0.5)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      let pen = false, top = null;
+      for (let elev = -60; elev <= 30; elev += 3) {
+        const q = project(deg, elev);
+        if (!q) { pen = false; continue; }
+        pen ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]);
+        pen = true;
+        if (q[1] >= 26 && q[0] > 12 && q[0] < w - 12 && (!top || q[1] < top[1])) top = q; // 左上のカメラ名・右上のレートと重ならない高さ
+      }
+      ctx.stroke();
+      if (top) {
+        const text = `${deg}°`;
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.lineWidth = 3;
+        ctx.strokeText(text, top[0], top[1] + 2);
+        ctx.fillStyle = '#9fdcff';
+        ctx.fillText(text, top[0], top[1] + 2);
       }
     }
     ctx.restore();
@@ -855,6 +900,7 @@ async function main() {
   $('#c-points').onchange = (e) => lidars.setPointsVisible(e.target.checked);
   $('#c-bird').onchange = (e) => { lidars.bird.enabled = e.target.checked; };
   $('#c-dist').onchange = (e) => { cameras.distanceOverlay = e.target.checked; };
+  $('#c-angle').onchange = (e) => { cameras.angleOverlay = e.target.checked; };
 
   // ------------------------------------------------------------------ 視点 (追従 / 俯瞰。ドラッグで回転、ホイールでズーム)
   const views = [
