@@ -421,13 +421,14 @@ class Cameras {
         penDown ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]);
         penDown = true;
         const inside = q[1] > 10 && q[1] < h - 6;
-        if (inside && (!label || Math.abs(q[0] - w / 2) < Math.abs(label[0] - w / 2))) label = q; // 画像の中央に近い点にラベル
+        if (inside && q[0] >= 0 && (!label || q[0] < label[0])) label = q; // 画像の左端に一番近い点にラベル
       }
       ctx.stroke();
       if (label && Math.abs(label[1] - lastLabelY) >= 13) {
         lastLabelY = label[1];
         ctx.strokeStyle = 'rgba(0,0,0,0.85)';
         ctx.lineWidth = 3;
+        ctx.textAlign = 'left';
         ctx.strokeText(`${d} m`, label[0] + 3, label[1] - 6);
         ctx.fillStyle = '#ffe678';
         ctx.fillText(`${d} m`, label[0] + 3, label[1] - 6);
