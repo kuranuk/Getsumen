@@ -40,7 +40,6 @@ class MoonView {
     this.addLights();
     this.addTerrain(heights);
     this.addHls();
-    this.addEvas();
     this.addRover();
     this.setSun(rad(world.sun.az_deg), rad(world.sun.el_deg));
   }
@@ -138,17 +137,6 @@ class MoonView {
     mesh.rotation.x = Math.PI / 2; // 円柱の軸 y -> z
     mesh.position.set(h.x, h.y, this.terrain.hls_z0 + h.height / 2);
     this.scene.add(mesh);
-  }
-
-  /** EVA (宇宙飛行士): 小さな円柱 */
-  addEvas() {
-    for (const e of this.world.evas) {
-      const mesh = this.withOutline(new THREE.Mesh(new THREE.CylinderGeometry(e.radius, e.radius, e.height, 16),
-        new THREE.MeshLambertMaterial({ color: e.color })));
-      mesh.rotation.x = Math.PI / 2;
-      mesh.position.set(e.x, e.y, e.z0 + e.height / 2);
-      this.scene.add(mesh);
-    }
   }
 
   addRover() {
