@@ -142,7 +142,7 @@ def _smoothstep(x):
 
 
 class World:
-    NONE, TERRAIN, HLS = 0, 1, 2  # raycast が返す面の種別
+    NONE, TERRAIN, HLS = 0, 1, 2  # raycast が返す面の種別 (HLS = 円柱で表す立体物: HLS 本体と EVA の宇宙飛行士)
 
     def __init__(self, cfg: dict):
         wc, hc, rc = cfg["world"], cfg["hls"], cfg["rover"]
@@ -180,6 +180,12 @@ class World:
         self.heights = h.astype(np.float32)  # [iy, ix]
 
         self.hls_z0 = float(self.height(hc["x"], hc["y"]))
+        # EVA (宇宙飛行士): 小さな円柱。足元は、周囲の最も低い地面に合わせる
+        self.evas = [dict(e) for e in cfg["eva"]]
+        for e in self.evas:
+            r = float(e["radius"])
+            e["z0"] = float(min(self.height(e["x"] + dx, e["y"] + dy) for dx, dy in ((0, 0), (r, 0), (-r, 0), (0, r), (0, -r))))
+        self.cylinders = [dict(self.hls, z0=self.hls_z0)] + self.evas  # 円柱の立体物すべて (HLS が先頭)
         self.set_sun(wc["sun"]["azimuth_deg"], wc["sun"]["elevation_deg"])
 
     # ---------------- 生成 ----------------
@@ -347,31 +353,40 @@ class World:
         return t_hit
 
     def _ray_hls(self, o, d, tmin, tmax, t, kind):
-        """HLS (鉛直な円柱: 側面 + 上面) との交差."""
-        h = self.hls
-        c = np.array([h["x"], h["y"]])
-        R = float(h["radius"])
-        z0, z1 = self.hls_z0, self.hls_z0 + float(h["height"])
-        a = d[:, 0] ** 2 + d[:, 1] ** 2
-        oc = o[:2] - c
-        b = d[:, 0] * oc[0] + d[:, 1] * oc[1]
-        disc = b * b - a * (oc @ oc - R * R)
-        ok = (a > 1e-12) & (disc > 0)
-        with np.errstate(invalid="ignore"):
-            side = np.full(len(d), np.inf)
-            side[ok] = (-b[ok] - np.sqrt(disc[ok])) / a[ok]
-            z = o[2] + d[:, 2] * side
-            side[(side < tmin) | (side > tmax) | (z < z0) | (z > z1)] = np.inf
+        """円柱の立体物 (HLS と EVA) との交差. 当たった光線の t, kind を更新する."""
+        for h in self.cylinders:
+            c = np.array([h["x"], h["y"]])
+            R = float(h["radius"])
+            z0, z1 = h["z0"], h["z0"] + float(h["height"])
+            a = d[:, 0] ** 2 + d[:, 1] ** 2
+            oc = o[:2] - c
+            b = d[:, 0] * oc[0] + d[:, 1] * oc[1]
+            disc = b * b - a * (oc @ oc - R * R)
+            ok = (a > 1e-12) & (disc > 0)
+            with np.errstate(invalid="ignore"):
+                side = np.full(len(d), np.inf)
+                side[ok] = (-b[ok] - np.sqrt(disc[ok])) / a[ok]
+                z = o[2] + d[:, 2] * side
+                side[(side < tmin) | (side > tmax) | (z < z0) | (z > z1)] = np.inf
 
-            top = np.full(len(d), np.inf)
-            down = d[:, 2] < -1e-9
-            top[down] = (z1 - o[2]) / d[down, 2]
-            inside = (o[0] + d[:, 0] * top - c[0]) ** 2 + (o[1] + d[:, 1] * top - c[1]) ** 2 <= R * R
-            top[(top < tmin) | (top > tmax) | ~inside] = np.inf
+                top = np.full(len(d), np.inf)
+                down = d[:, 2] < -1e-9
+                top[down] = (z1 - o[2]) / d[down, 2]
+                inside = (o[0] + d[:, 0] * top - c[0]) ** 2 + (o[1] + d[:, 1] * top - c[1]) ** 2 <= R * R
+                top[(top < tmin) | (top > tmax) | ~inside] = np.inf
 
-        th = np.minimum(side, top)
-        closer = th < t
-        t[closer], kind[closer] = th[closer], self.HLS
+            th = np.minimum(side, top)
+            closer = th < t
+            t[closer], kind[closer] = th[closer], self.HLS
+
+    def cylinder_index(self, P):
+        """円柱の表面上の点 P (N,3) が、self.cylinders のどれの表面か (側面か上面に最も近いもの)."""
+        score = []
+        for h in self.cylinders:
+            side = np.abs(np.hypot(P[:, 0] - h["x"], P[:, 1] - h["y"]) - float(h["radius"]))
+            top = np.abs(P[:, 2] - (h["z0"] + float(h["height"])))
+            score.append(np.minimum(side, top))
+        return np.argmin(np.stack(score), axis=0)
 
     def surface_normals(self, P, kind):
         """交点 P (N,3) での面の法線 (地形=高さマップの勾配, HLS=円柱の側面/上面)."""
@@ -385,11 +400,12 @@ class World:
             n[m] = np.stack([-hx, -hy, np.ones_like(hx)], 1)
         m = kind == self.HLS
         if m.any():
-            h = self.hls
-            v = P[m] - [h["x"], h["y"], 0.0]
-            v[:, 2] = 0.0
-            on_top = P[m, 2] >= self.hls_z0 + float(h["height"]) - 1e-3
-            v[on_top] = [0.0, 0.0, 1.0]
+            idx = self.cylinder_index(P[m])
+            cx = np.array([h["x"] for h in self.cylinders])[idx]
+            cy = np.array([h["y"] for h in self.cylinders])[idx]
+            top_z = np.array([h["z0"] + float(h["height"]) for h in self.cylinders])[idx]
+            v = np.stack([P[m, 0] - cx, P[m, 1] - cy, np.zeros(idx.size)], 1)
+            v[P[m, 2] >= top_z - 1e-3] = [0.0, 0.0, 1.0]
             n[m] = v
         return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
 
@@ -441,11 +457,11 @@ class Rover:
         x = self.x + self.v * math.cos(mid) * dt
         y = self.y + self.v * math.sin(mid) * dt
 
-        # HLS (円柱) には近づく向きの移動で入れない
-        h = self.world.hls
-        d_new, d_old = math.hypot(x - h["x"], y - h["y"]), math.hypot(self.x - h["x"], self.y - h["y"])
-        if d_new < h["radius"] + self.L / 2.0 and d_new < d_old:
-            x, y, self.v = self.x, self.y, 0.0
+        # HLS・EVA (円柱) には近づく向きの移動で入れない
+        for h in self.world.cylinders:
+            d_new, d_old = math.hypot(x - h["x"], y - h["y"]), math.hypot(self.x - h["x"], self.y - h["y"])
+            if d_new < h["radius"] + self.L / 2.0 and d_new < d_old:
+                x, y, self.v = self.x, self.y, 0.0
         half = self.world.size / 2.0 - 2.0
         x, y = max(-half, min(half, x)), max(-half, min(half, y))
 
@@ -578,7 +594,7 @@ class RayTracer:
         z0 = rc["clearance"] - rc["wheel_radius"]  # 箱の下面 (車体座標)
         self.box_lo = np.array([-rc["length"] / 2, -rc["width"] / 2, z0])
         self.box_hi = np.array([rc["length"] / 2, rc["width"] / 2, z0 + rc["height"]])
-        self.hls_albedo = _hex_to_linear(world.hls["color"])
+        self.cyl_albedo = np.array([_hex_to_linear(h["color"]) for h in world.cylinders])  # 円柱ごとの反射率
         rng = np.random.default_rng(world.seed + 101)
         self.fine = _NoiseTile(rng, 512, 0.06, 2.0)   # 6 cm/texel: 細かい粒状感
         self.coarse = _NoiseTile(rng, 512, 0.5, 2.4)  # 50 cm/texel
@@ -616,8 +632,8 @@ class RayTracer:
             vis = self._lookup(shade, P[:, 0], P[:, 1]) * ~self._hls_shadow(P, L) * ~self._box_shadow(P, L, pose, Rm)
         else:
             n = w.surface_normals(P, np.full(len(P), World.HLS))
-            albedo = np.tile(self.hls_albedo, (len(P), 1))
-            vis = ~w.terrain_occluded(P + n * 0.05, L)
+            albedo = self.cyl_albedo[w.cylinder_index(P)]
+            vis = ~w.terrain_occluded(P + n * 0.05, L) * ~self._hls_shadow(P + n * 0.05, L)  # 地形と、他の円柱 (HLS ⇄ EVA) の影
         return self._shade(albedo, n, V, L, vis.astype(np.float32), lambert=(kind == World.HLS))
 
     def _terrain_normal_albedo(self, P, t):
@@ -648,17 +664,19 @@ class RayTracer:
 
     # ------------------------------------------------------------ 影
     def _hls_shadow(self, P, L):
-        """点 P から太陽方向へ伸ばした光線が HLS(円柱) に遮られるか."""
-        h = self.world.hls
-        R = float(h["radius"])
-        z0, z1 = self.world.hls_z0, self.world.hls_z0 + float(h["height"])
-        pxy = P[:, :2] - [h["x"], h["y"]]
+        """点 P から太陽方向へ伸ばした光線が 円柱 (HLS・EVA) に遮られるか."""
         a = L[0] ** 2 + L[1] ** 2
-        b = pxy[:, 0] * L[0] + pxy[:, 1] * L[1]
-        disc = b * b - a * ((pxy ** 2).sum(1) - R * R)
-        s = np.where(disc > 0, (-b - np.sqrt(np.maximum(disc, 0.0))) / max(a, 1e-12), -1.0)
-        zh = P[:, 2] + L[2] * s
-        return (disc > 0) & (s > 0.02) & (zh >= z0) & (zh <= z1)
+        blocked = np.zeros(len(P), bool)
+        for h in self.world.cylinders:
+            R = float(h["radius"])
+            z0, z1 = h["z0"], h["z0"] + float(h["height"])
+            pxy = P[:, :2] - [h["x"], h["y"]]
+            b = pxy[:, 0] * L[0] + pxy[:, 1] * L[1]
+            disc = b * b - a * ((pxy ** 2).sum(1) - R * R)
+            s = np.where(disc > 0, (-b - np.sqrt(np.maximum(disc, 0.0))) / max(a, 1e-12), -1.0)
+            zh = P[:, 2] + L[2] * s
+            blocked |= (disc > 0) & (s > 0.02) & (zh >= z0) & (zh <= z1)
+        return blocked
 
     def _box_shadow(self, P, L, pose, Rm):
         """点 P から太陽方向へ伸ばした光線がローバー(箱)に遮られるか (車体座標系でのスラブ法)."""
@@ -772,6 +790,7 @@ class SimServer:
         return {
             "terrain": {"size": self.world.size, "res": self.world.res, "n": self.world.n, "hls_z0": self.world.hls_z0},
             "hls": self.world.hls,
+            "evas": self.world.evas,
             "rover": c["rover"],
             "cameras": c["sensors"]["cameras"],
             "lidars": c["sensors"]["lidars"],

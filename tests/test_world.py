@@ -56,6 +56,23 @@ class WorldTests(unittest.TestCase):
         t, kind = self.world.raycast(np.array([h["x"], h["y"], top + 5.0]), np.array([[0.0, 0.0, -1.0]]), 0.1, 100.0)
         self.assertAlmostEqual(float(t[0]), 5.0, delta=0.05)  # 上面
 
+    def test_eva_is_hit_and_blocks_sun(self):
+        # EVA (宇宙飛行士) は小さな円柱: 光線が当たり、太陽を遮り、法線は側面を向く
+        w = self.world
+        e = w.evas[0]
+        zc = e["z0"] + e["height"] / 2
+        t, kind = w.raycast(np.array([e["x"] - 10.0, e["y"], zc]), np.array([[1.0, 0.0, 0.0]]), 0.1, 100.0)
+        self.assertAlmostEqual(float(t[0]), 10.0 - e["radius"], delta=0.05)
+        self.assertEqual(kind[0], World.HLS)
+        P = np.array([[e["x"] - e["radius"], e["y"], zc]])
+        self.assertEqual(int(w.cylinder_index(P)[0]), 1)  # HLS (0) ではなく EVA (1)
+        self.assertLess(float(w.surface_normals(P, np.array([World.HLS]))[0, 0]), -0.99)
+        L = w.sun_dir()
+        behind = np.array([[e["x"] - 3.0 * L[0], e["y"] - 3.0 * L[1], 0.0]])  # EVA の影の側 (太陽と反対)
+        # 影の長さ = 高さ / tan(仰角) は十分に長いので、3 m 先の地面は影の中
+        rt = RayTracer(self.cfg, w)
+        self.assertTrue(bool(rt._hls_shadow(behind, L)[0]))
+
     def test_ray_beyond_terrain_hits_plane(self):
         o = np.array([self.world.size / 2 - 3.0, 0.0, 2.0])
         d = np.array([[1.0, 0.0, -0.01]])  # 地形の外側へ向かう浅い光線 -> z=0 の平面に当たる
