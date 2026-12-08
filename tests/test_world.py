@@ -102,10 +102,24 @@ class WorldTests(unittest.TestCase):
         self.assertEqual(len(pts), hp * vp)
         return pts[:, :2].reshape(vp, hp, 2), c  # 行(上=最遠) x 列(左→右) の (x=前, y=左), 車体座標
 
-    def test_default_lidar_is_pinhole_and_top_view_is_a_trapezoid(self):
-        # Flash LiDAR (既定): 画素は画像面に等間隔 (ピンホール)。平らな地面では、近い端・遠い端は直線 (x が一定)、
+    def test_default_lidar_is_ftheta(self):
+        # Flash LiDAR (既定): レンズ歪みを補正しない等距離射影 (r = f·θ)。光軸からの角度が、画素の中心からの距離に比例する。
+        cfg = load_config()
+        c = cfg["sensors"]["lidars"][0]
+        self.assertEqual(c["projection"], "ftheta")
+        c.update(h_pixels=9, v_pixels=7, h_fov_deg=80, v_fov_deg=40)
+        c["mount"].update(pitch_deg=-15, yaw_deg=0)
+        lidar = FlashLidar(c, self.world)
+        axis = np.array([math.cos(math.radians(-15)), 0.0, math.sin(math.radians(-15))])  # 光軸 = 取付の俯角方向
+        ang = np.degrees(np.arccos(np.clip(lidar.dirs_body @ axis, -1, 1))).reshape(7, 9)
+        xa = np.linspace(40, -40, 9)[None, :]
+        ya = np.linspace(20, -20, 7)[:, None]
+        self.assertTrue(np.allclose(ang, np.hypot(xa, ya), atol=1e-6))   # 角度 = 画素の中心からの距離 (角度単位)
+        self.assertAlmostEqual(float(ang[3, 0]), 40.0, places=6)         # 水平の端 = 水平視野の半分
+
+    def test_pinhole_lidar_top_view_is_a_trapezoid(self):
+        # projection: pinhole は画素が画像面に等間隔 (歪みなし)。平らな地面では、近い端・遠い端は直線 (x が一定)、
         # 左右の端も直線で、遠いほど広がる台形になる。
-        self.assertEqual(load_config()["sensors"]["lidars"][0]["projection"], "pinhole")
         grid, c = self.flat_scan("pinhole")
         hp = c["h_pixels"]
         for name, row in (("最遠", grid[0]), ("最近", grid[-1])):

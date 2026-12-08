@@ -698,8 +698,8 @@ class Lidars {
   }
 
   /** ライダーが地面に当たる範囲 (平坦な地面を仮定した概算): 視野の縁の光線を地面まで延ばした点を結ぶ。
-   *  projection (点群の画素の並べ方) に合わせる: pinhole は画像面の縁 = 近い端・遠い端が直線の台形、
-   *  angular は方位・仰角の縁 = 近い端・遠い端がセンサ直下を中心とする弧の扇形。
+   *  projection (点群の画素の並べ方) に合わせる: ftheta (既定) は視野の縁 (等距離射影) = 周辺が圧縮されて四隅が遠くへ伸びる形、
+   *  pinhole は画像面の縁 = 直線の台形、angular は方位・仰角の縁 = センサ直下を中心とする弧の扇形。
    *  地面に届かない光線 (視野の上端が水平以上) は最大距離で打ち切る。 */
   drawFootprint(cfg, sx, sy, dpr) {
     const ctx = this.ctx, m = cfg.mount, yaw = rad(m.yaw_deg || 0), pitchUp = rad(m.pitch_deg || 0);
@@ -710,8 +710,12 @@ class Lidars {
         const a = u * rad(cfg.h_fov_deg) / 2, e = v * rad(cfg.v_fov_deg) / 2 + pitchUp;
         return [Math.cos(e) * Math.cos(a), Math.cos(e) * Math.sin(a), Math.sin(e)];
       }
-      const c = Math.cos(pitchUp), s = Math.sin(pitchUp), y = u * th, z = v * tv;
-      return [c - z * s, y, s + z * c];
+      const c = Math.cos(pitchUp), s = Math.sin(pitchUp);
+      if (cfg.projection === 'pinhole') return [c - v * tv * s, u * th, s + v * tv * c];
+      // ftheta (等距離射影): 光軸からの角度 theta が、画素の中心からの距離に比例する
+      const xa = u * rad(cfg.h_fov_deg) / 2, ya = v * rad(cfg.v_fov_deg) / 2, theta = Math.hypot(xa, ya), phi = Math.atan2(ya, xa);
+      const x0 = Math.cos(theta), y0 = Math.sin(theta) * Math.cos(phi), z0 = Math.sin(theta) * Math.sin(phi);
+      return [x0 * c - z0 * s, y0, x0 * s + z0 * c];
     };
     const at = (u, v) => { // 画素 (u, v) の光線 -> 地面との交点 (上から見た位置)
       const [dx, dy, dz] = dir(u, v), dh = Math.hypot(dx, dy);

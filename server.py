@@ -483,19 +483,26 @@ class FlashLidar:
         self.rng = np.random.default_rng(seed)
 
         # 画素ごとの方向 (projection で選ぶ。左が正、取付の pitch_deg は上向き正):
-        #   pinhole (既定): 画素を画像面に等間隔に並べる (Flash LiDAR = レンズ + 受光素子の配列。カメラと同じ)。
-        #                   平らな地面では、近い端・遠い端は直線で、上から見た点群は台形になる。
+        #   ftheta  (既定): Flash LiDAR = レンズ + 受光素子の配列で、レンズ歪みは補正しない。等距離射影 (r = f·θ):
+        #                   画素の中心からの距離が、光軸からの角度に比例する。周辺ほど角度が圧縮され、地面では四隅が遠くへ伸びる。
+        #   pinhole       : 画素を画像面に等間隔に並べる (歪みなし)。平らな地面では、近い端・遠い端は直線で、上から見た点群は台形になる。
         #   angular       : 方位 (鉛直軸まわり) と仰角 (水平面から) を等間隔に振る (走査型ライダー風)。
         #                   行はセンサ直下を中心とする弧になり、上から見た点群は扇形になる。
         m = cfg["mount"]
         hp, vp, hf, vf = int(cfg["h_pixels"]), int(cfg["v_pixels"]), cfg["h_fov_deg"], cfg["v_fov_deg"]
         pitch = math.radians(m.get("pitch_deg", 0.0))
-        projection = cfg.get("projection", "pinhole")
+        projection = cfg.get("projection", "ftheta")
         if projection == "angular":
             az = np.radians(np.linspace(hf / 2, -hf / 2, hp))
             el = np.radians(np.linspace(vf / 2, -vf / 2, vp)) + pitch
             AZ, EL = np.meshgrid(az, el)
             d = np.stack([np.cos(EL) * np.cos(AZ), np.cos(EL) * np.sin(AZ), np.sin(EL)], -1).reshape(-1, 3)
+        elif projection == "ftheta":
+            xa, ya = np.meshgrid(np.radians(np.linspace(hf / 2, -hf / 2, hp)), np.radians(np.linspace(vf / 2, -vf / 2, vp)))  # 画像面の位置を角度で表す (左・上が +)
+            theta, phi = np.hypot(xa, ya), np.arctan2(ya, xa)  # 光軸からの角度 (r = f·θ) と、画像面内の向き
+            c, s = math.cos(pitch), math.sin(pitch)
+            x0, y0, z0 = np.cos(theta), np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi)
+            d = np.stack([x0 * c - z0 * s, y0, x0 * s + z0 * c], -1).reshape(-1, 3)
         elif projection == "pinhole":
             th, tv = math.tan(math.radians(hf / 2)), math.tan(math.radians(vf / 2))
             U, V = np.meshgrid(np.linspace(th, -th, hp), np.linspace(tv, -tv, vp))  # 画像面 (左が+, 上が+)
@@ -503,7 +510,7 @@ class FlashLidar:
             d = np.stack([c - V * s, U, s + V * c], -1).reshape(-1, 3)
             d /= np.linalg.norm(d, axis=1, keepdims=True)
         else:
-            raise ValueError(f"lidar projection は pinhole / angular: {projection!r}")
+            raise ValueError(f"lidar projection は ftheta / pinhole / angular: {projection!r}")
         self.m_pos = mount_position(m)
         self.dirs_body = d @ rot_zyx(math.radians(m.get("yaw_deg", 0.0)), 0.0, 0.0).T
 
