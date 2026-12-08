@@ -85,15 +85,14 @@ class WorldTests(unittest.TestCase):
         far = np.hypot(pts[:, 0] - c["mount"]["x"], pts[:, 1]).max()
         self.assertLess(far, 1.3 / math.tan(math.radians(5)) * 1.5)  # 視野の上端は -5° (期待 約15 m)
 
-    def test_lidar_rows_are_arcs_and_top_view_is_a_fan(self):
-        # 画素方向は 方位 (鉛直軸まわり) x 仰角 (水平面から) の球面走査で、ピンホールではない。
-        # 平らな地面では、各行はセンサ直下を中心とする弧、左右の端は放射状の直線になり、上から見ると扇形になる。
+    def flat_scan(self, projection):
+        """平らな地面で 俯角 -20° のライダーを走らせ、点群 (行 x 列 x (x,y)) と設定を返す (検出限界は外して形だけを見る)."""
         import copy
         flat = copy.copy(self.world)
         flat.heights = np.zeros_like(self.world.heights)
         cfg = load_config()
         c = cfg["sensors"]["lidars"][0]
-        c.update(range_noise_std=0.0, dropout=0.0, reference_reflectivity=1e-9)  # 検出限界は外して形だけを見る
+        c.update(range_noise_std=0.0, dropout=0.0, reference_reflectivity=1e-9, projection=projection)
         c["mount"]["pitch_deg"] = -20
         rover = Rover(cfg["rover"], flat)
         rover.x, rover.y, rover.yaw = -9.0, 0.0, math.pi
@@ -101,7 +100,29 @@ class WorldTests(unittest.TestCase):
         pts = FlashLidar(c, flat).scan(rover.pose())
         hp, vp = c["h_pixels"], c["v_pixels"]
         self.assertEqual(len(pts), hp * vp)
-        grid = pts[:, :2].reshape(vp, hp, 2)  # 行(上=最遠) x 列(左→右) の (x=前, y=左), 車体座標
+        return pts[:, :2].reshape(vp, hp, 2), c  # 行(上=最遠) x 列(左→右) の (x=前, y=左), 車体座標
+
+    def test_default_lidar_is_pinhole_and_top_view_is_a_trapezoid(self):
+        # Flash LiDAR (既定): 画素は画像面に等間隔 (ピンホール)。平らな地面では、近い端・遠い端は直線 (x が一定)、
+        # 左右の端も直線で、遠いほど広がる台形になる。
+        self.assertEqual(load_config()["sensors"]["lidars"][0]["projection"], "pinhole")
+        grid, c = self.flat_scan("pinhole")
+        hp = c["h_pixels"]
+        for name, row in (("最遠", grid[0]), ("最近", grid[-1])):
+            self.assertLess(float(np.ptp(row[:, 0])), 5e-3, name)              # 行は車体の y 軸に平行な直線
+            self.assertGreater(float(np.ptp(row[:, 1])), 1.0, name)
+        for edge in (grid[:, 0], grid[:, -1]):                                  # 左端/右端の列は直線
+            v = edge - edge[0]
+            cross = (v[:, 0] * v[-1, 1] - v[:, 1] * v[-1, 0]) / np.linalg.norm(v[-1])  # 端点を結ぶ直線からのずれ [m]
+            self.assertLess(float(np.abs(cross).max()), 5e-3)
+        self.assertGreater(float(np.ptp(grid[0][:, 1])), float(np.ptp(grid[-1][:, 1])))  # 遠いほど広い
+        self.assertLess(abs(float(grid[0][hp // 2, 0] - grid[0][0, 0])), 1e-3)  # 弧ではない (中央と端で前後位置が同じ)
+
+    def test_lidar_rows_are_arcs_and_top_view_is_a_fan(self):
+        # projection: angular は 方位 (鉛直軸まわり) x 仰角 (水平面から) の球面走査 (走査型ライダー風)。
+        # 平らな地面では、各行はセンサ直下を中心とする弧、左右の端は放射状の直線になり、上から見ると扇形になる。
+        grid, c = self.flat_scan("angular")
+        hp = c["h_pixels"]
         sensor = np.array([c["mount"]["x"], c["mount"]["y"]])  # センサ直下 (上から見た原点)
         for name, row in (("最遠", grid[0]), ("最近", grid[-1])):
             r = np.hypot(*(row - sensor).T)

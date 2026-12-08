@@ -95,6 +95,7 @@ sensors:
 
   # フラッシュライダー (視野内を一括照射 → 距離画像 → 点群)。前面と後面の2台
   lidar_defaults:
+    projection: pinhole   # 画素の並べ方: pinhole = 画像面に等間隔 (Flash LiDAR。地面では台形) / angular = 方位と仰角を等間隔 (走査型。扇形)
     min_range: 0.5        # [m]
     rate_hz: 5
     range_noise_std: 0.02 # 距離ノイズ σ [m]

@@ -697,24 +697,34 @@ class Lidars {
     ctx.textBaseline = 'alphabetic';
   }
 
-  /** ライダーが地面に当たる範囲 (平坦な地面を仮定した概算): 視野の縁 (方位・仰角) の光線を地面まで延ばした点を結ぶ。
-   *  方位は鉛直軸まわり、仰角は水平面から測る (俯角は仰角に足す) ので、近い端・遠い端はセンサ直下を中心とする弧、左右の端は放射状の直線 = 扇形。
+  /** ライダーが地面に当たる範囲 (平坦な地面を仮定した概算): 視野の縁の光線を地面まで延ばした点を結ぶ。
+   *  projection (点群の画素の並べ方) に合わせる: pinhole は画像面の縁 = 近い端・遠い端が直線の台形、
+   *  angular は方位・仰角の縁 = 近い端・遠い端がセンサ直下を中心とする弧の扇形。
    *  地面に届かない光線 (視野の上端が水平以上) は最大距離で打ち切る。 */
   drawFootprint(cfg, sx, sy, dpr) {
-    const ctx = this.ctx, m = cfg.mount, half = rad(cfg.h_fov_deg) / 2, tilt = rad(cfg.v_fov_deg) / 2;
-    const yaw = rad(m.yaw_deg || 0), pitchUp = rad(m.pitch_deg || 0);
+    const ctx = this.ctx, m = cfg.mount, yaw = rad(m.yaw_deg || 0), pitchUp = rad(m.pitch_deg || 0);
     const height = (m.z || 0) + this.rover.wheel_radius; // センサの地面からの高さ
-    const at = (az, el) => { // 方位・仰角 (視野内) の光線 -> 地面との交点 (上から見た位置)
-      const e = el + pitchUp, a = az + yaw;
-      const reach = e < -1e-6 ? Math.min(cfg.max_range, height / Math.tan(-e)) : cfg.max_range; // 水平距離
-      return [sx((m.y || 0) + reach * Math.sin(a)), sy((m.x || 0) + reach * Math.cos(a))];
+    const th = Math.tan(rad(cfg.h_fov_deg) / 2), tv = Math.tan(rad(cfg.v_fov_deg) / 2);
+    const dir = (u, v) => { // u, v = -1..1 (u: 左が+, v: 上が+) の画素の方向 (センサ座標: x=前, y=左, z=上)
+      if (cfg.projection === 'angular') {
+        const a = u * rad(cfg.h_fov_deg) / 2, e = v * rad(cfg.v_fov_deg) / 2 + pitchUp;
+        return [Math.cos(e) * Math.cos(a), Math.cos(e) * Math.sin(a), Math.sin(e)];
+      }
+      const c = Math.cos(pitchUp), s = Math.sin(pitchUp), y = u * th, z = v * tv;
+      return [c - z * s, y, s + z * c];
+    };
+    const at = (u, v) => { // 画素 (u, v) の光線 -> 地面との交点 (上から見た位置)
+      const [dx, dy, dz] = dir(u, v), dh = Math.hypot(dx, dy);
+      const reach = dz < -1e-6 ? Math.min(cfg.max_range, (height * dh) / -dz) : cfg.max_range; // 水平距離
+      const wx = (dx * Math.cos(yaw) - dy * Math.sin(yaw)) / dh, wy = (dx * Math.sin(yaw) + dy * Math.cos(yaw)) / dh; // 車体座標の向き
+      return [sx((m.y || 0) + reach * wy), sy((m.x || 0) + reach * wx)];
     };
     const STEPS = 24, lerp = (a, b, k) => a + ((b - a) * k) / STEPS;
     const border = [];
-    for (let k = 0; k < STEPS; k++) border.push(at(lerp(half, -half, k), tilt));   // 上端 (最遠): 左 -> 右
-    for (let k = 0; k < STEPS; k++) border.push(at(-half, lerp(tilt, -tilt, k)));  // 右端: 上 -> 下
-    for (let k = 0; k < STEPS; k++) border.push(at(lerp(-half, half, k), -tilt));  // 下端 (最近): 右 -> 左
-    for (let k = 0; k < STEPS; k++) border.push(at(half, lerp(-tilt, tilt, k)));   // 左端: 下 -> 上
+    for (let k = 0; k < STEPS; k++) border.push(at(lerp(1, -1, k), 1));   // 上端 (最遠): 左 -> 右
+    for (let k = 0; k < STEPS; k++) border.push(at(-1, lerp(1, -1, k)));  // 右端: 上 -> 下
+    for (let k = 0; k < STEPS; k++) border.push(at(lerp(-1, 1, k), -1));  // 下端 (最近): 右 -> 左
+    for (let k = 0; k < STEPS; k++) border.push(at(1, lerp(-1, 1, k)));   // 左端: 下 -> 上
     ctx.strokeStyle = '#ffd23a77';
     ctx.fillStyle = '#ffd23a10';
     ctx.lineWidth = dpr;
