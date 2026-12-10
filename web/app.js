@@ -342,24 +342,23 @@ class Cameras {
     c.exposure += (target * 2 ** cfg.ev_bias - c.exposure) * 0.35; // 急に変わらないようなます
   }
 
-  /** 露出 → 周辺減光 → ノイズ (読み出し + ショット) → 飽和 → 階調変換 (log か ACES) → sRGB。
-   *  log は、ダイナミックレンジ全体を表示に収める対数カーブに、軽いコントラスト (1.5乗) を足したもの。
+  /** 露出 → 周辺減光 → ノイズ (読み出し + ショット) → 飽和 → トーンカーブ (ACES) → sRGB。
    *  読み出しノイズは 飽和 ÷ ダイナミックレンジ (dynamic_range_db) で決まる。 */
   drawPixels(c) {
-    const { width: w, height: h, dynamic_range_db: rangeDb, shot_noise: shotNoise, vignette, tone_curve: tone } = c.cfg;
+    const { width: w, height: h, dynamic_range_db: rangeDb, shot_noise: shotNoise, vignette } = c.cfg;
     const f = c.hdr, out = c.img.data, e = c.exposure;
-    const readVar = 10 ** (-rangeDb / 10), k = 10 ** (rangeDb / 20), logK = Math.log(1 + k); // 読み出しノイズ = 10^(-dB/20)
+    const readVar = 10 ** (-rangeDb / 10); // 読み出しノイズ = 10^(-dB/20)
     for (let y = 0; y < h; y++) {
       const ny = ((y + 0.5) / h) * 2 - 1;
       for (let x = 0; x < w; x++) {
         const nx = ((x + 0.5) / w) * 2 - 1, r2 = (nx * nx + ny * ny) / 2;
         const vig = 1 - vignette * r2 * r2 * 1.6 - vignette * 0.2 * r2;
         const i = (y * w + x) * 4;
-        for (let k3 = 0; k3 < 3; k3++) {
-          let v = f[i + k3] * e * vig;
+        for (let k = 0; k < 3; k++) {
+          let v = f[i + k] * e * vig;
           v += 2 * gauss() * Math.sqrt(readVar + shotNoise * Math.max(v, 0) * 0.04);
           v = Math.min(1, Math.max(0, v)); // 飽和 (白飛び) と、ノイズに埋もれた暗部 (黒つぶれ)
-          out[i + k3] = 255 * (tone === 'aces' ? srgb(aces(v)) : (Math.log(1 + k * v) / logK) ** 1.5) + 0.5;
+          out[i + k] = 255 * srgb(aces(v)) + 0.5;
         }
         out[i + 3] = 255;
       }
