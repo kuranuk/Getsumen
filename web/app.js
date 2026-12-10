@@ -324,39 +324,42 @@ class Cameras {
     if (c.cfg.angle_overlay && this.angleOverlay) this.drawBearingLines(c);
   }
 
-  /** 自動露出: 空(真っ黒)を除いた輝度の対数平均を中間調に合わせ、日向の明部(上位3%)が飽和しすぎないよう頭打ちにする */
+  /** 自動露出: 日向の一番明るい面 (空と太陽円盤を除く上位 0.5%) が、飽和の少し手前に収まるよう露出を決める。
+   *  ダイナミックレンジの広いセンサは、暗部を露出で持ち上げず、明部を飽和させないように撮る。 */
   updateExposure(c) {
     const cfg = c.cfg, f = c.hdr;
     if (cfg.exposure !== 'auto') { c.exposure = Number(cfg.exposure) * 2 ** cfg.ev_bias; return; }
-    let sumLog = 0;
     c.lum.length = 0;
     for (let i = 0; i < cfg.width * cfg.height; i += 7) {
       const L = 0.2126 * f[i * 4] + 0.7152 * f[i * 4 + 1] + 0.0722 * f[i * 4 + 2];
-      if (L > 2e-4) { c.lum.push(Math.min(L, 3)); sumLog += Math.log(Math.min(L, 3)); }
+      if (L > 1e-9 && L < 5) c.lum.push(L); // 空 (0) と、太陽円盤 (4.7e4) は除く
     }
     let target = 1;
     if (c.lum.length > 20) {
       c.lum.sort((a, b) => a - b);
-      const p97 = c.lum[Math.floor(c.lum.length * 0.97)];
-      target = Math.min(cfg.auto_exposure_max, 0.16 / Math.exp(sumLog / c.lum.length), 1.6 / p97);
+      target = Math.min(cfg.auto_exposure_max, 0.9 / c.lum[Math.floor(c.lum.length * 0.995)]);
     }
     c.exposure += (target * 2 ** cfg.ev_bias - c.exposure) * 0.35; // 急に変わらないようなます
   }
 
-  /** 露出 → 周辺減光 → ノイズ (読み出し + ショット) → トーンカーブ → sRGB */
+  /** 露出 → 周辺減光 → ノイズ (読み出し + ショット) → 飽和 → 階調変換 (log か ACES) → sRGB。
+   *  log は、ダイナミックレンジ全体を表示に収める対数カーブに、軽いコントラスト (1.5乗) を足したもの。
+   *  読み出しノイズは 飽和 ÷ ダイナミックレンジ (dynamic_range_db) で決まる。 */
   drawPixels(c) {
-    const { width: w, height: h, read_noise: readNoise, shot_noise: shotNoise, vignette } = c.cfg;
-    const f = c.hdr, out = c.img.data, e = c.exposure, readVar = readNoise ** 2;
+    const { width: w, height: h, dynamic_range_db: rangeDb, shot_noise: shotNoise, vignette, tone_curve: tone } = c.cfg;
+    const f = c.hdr, out = c.img.data, e = c.exposure;
+    const readVar = 10 ** (-rangeDb / 10), k = 10 ** (rangeDb / 20), logK = Math.log(1 + k); // 読み出しノイズ = 10^(-dB/20)
     for (let y = 0; y < h; y++) {
       const ny = ((y + 0.5) / h) * 2 - 1;
       for (let x = 0; x < w; x++) {
         const nx = ((x + 0.5) / w) * 2 - 1, r2 = (nx * nx + ny * ny) / 2;
         const vig = 1 - vignette * r2 * r2 * 1.6 - vignette * 0.2 * r2;
         const i = (y * w + x) * 4;
-        for (let k = 0; k < 3; k++) {
-          let v = f[i + k] * e * vig;
+        for (let k3 = 0; k3 < 3; k3++) {
+          let v = f[i + k3] * e * vig;
           v += 2 * gauss() * Math.sqrt(readVar + shotNoise * Math.max(v, 0) * 0.04);
-          out[i + k] = 255 * srgb(aces(v)) + 0.5;
+          v = Math.min(1, Math.max(0, v)); // 飽和 (白飛び) と、ノイズに埋もれた暗部 (黒つぶれ)
+          out[i + k3] = 255 * (tone === 'aces' ? srgb(aces(v)) : (Math.log(1 + k * v) / logK) ** 1.5) + 0.5;
         }
         out[i + 3] = 255;
       }
@@ -440,7 +443,7 @@ class Cameras {
   /** 方位の目盛: 車体の正面を 0°、左を + として、overlay_angle_step_deg ごとの方位線 (鉛直な面) を投影する。
    *  対象物が車体から何度の方向にあるか読むための線 (点群ビューの角度線と同じ向き)。 */
   drawBearingLines(c) {
-    const { width: w, height: h, mount: m, fov_deg: fov, overlay_angle_step_deg: step } = c.cfg, ctx = c.ctx;
+    const { width: w, mount: m, fov_deg: fov, overlay_angle_step_deg: step } = c.cfg, ctx = c.ctx;
     const p = new THREE.Vector3(), R = 60; // 遠方の点を通る線として描く
     const project = (deg, elev) => {
       const a = rad(deg), e = rad(elev);
