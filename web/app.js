@@ -248,8 +248,8 @@ class Cameras {
   constructor(world, view, container) {
     this.view = view;
     this.wheelRadius = world.rover.wheel_radius;
-    this.distanceOverlay = true; // 画面のチェックボックスで切り替える
-    this.angleOverlay = true;
+    this.distanceOverlay = world.ui.camera_overlay.distance; // 起動時の表示 (ui.camera_overlay)。画面のチェックボックスで切り替える
+    this.angleOverlay = world.ui.camera_overlay.angle;
     container.style.setProperty('--cols', world.ui.camera_grid_columns);
     this.onPixels = null; // 処理後の画像 (グレアや目盛を重ねる前) を受け取る関数 (index, ImageData)。俯瞰画像が使う
     this.cams = world.cameras.map((cfg) => this.createCamera(cfg, container));
@@ -916,6 +916,8 @@ async function main() {
   $('#c-bird').checked = lidars.bird.enabled;
   $('#c-points').onchange = (e) => lidars.setPointsVisible(e.target.checked);
   $('#c-bird').onchange = (e) => { lidars.bird.enabled = e.target.checked; };
+  $('#c-dist').checked = cameras.distanceOverlay;
+  $('#c-angle').checked = cameras.angleOverlay;
   $('#c-dist').onchange = (e) => { cameras.distanceOverlay = e.target.checked; };
   $('#c-angle').onchange = (e) => { cameras.angleOverlay = e.target.checked; };
 
